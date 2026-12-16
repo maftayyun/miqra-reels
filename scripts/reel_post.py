@@ -123,7 +123,7 @@ def build_audio(src, reps, total, bird):
            "-ar", "48000", "-ac", "2", out)
     else:
         ff("-stream_loop", str(reps - 1), "-i", src, "-af",
-           f"apad,atrim=0:{total:.2f},afade=t=in:d=0.15,afade=t=out:st={total-0.6:.2f}:d=0.6",
+           f"loudnorm=I=-14:TP=-1.5:LRA=11,apad,atrim=0:{total:.2f},afade=t=in:d=0.15,afade=t=out:st={total-0.6:.2f}:d=0.6",
            "-ar", "48000", "-ac", "2", out)
     return out
 
@@ -181,6 +181,9 @@ def captions(post, targets):
     for t in targets:
         if own.get(t):
             text, from_ = own[t], "own"
+        elif t == "PINTEREST":  # the pin carries its own link, so no "link in profile" line
+            paras = [x for x in long_src.split("\n\n") if x.strip()]
+            text, from_ = "\n\n".join(paras[:2] + ["التفسير كاملًا في مِقْرأ.\n#مقرأ #الجامع_الوجيز"]), "short"
         elif t in SHORT:
             text, from_ = (short_src or short_form(long_src)), "short"
         else:
