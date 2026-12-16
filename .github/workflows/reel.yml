@@ -39,8 +39,7 @@ jobs:
           [ -f work/sheet.jpg ] || exit 0
           git config user.name "miqra-reels"; git config user.email "actions@users.noreply.github.com"
           git fetch origin previews || true
-          git checkout -B previews origin/previews 2>/dev/null || git checkout --orphan previews
-          git rm -rq --cached . 2>/dev/null || true
+          git checkout -B previews FETCH_HEAD 2>/dev/null || { git checkout --orphan previews; git rm -rq --cached . ; }
           mkdir -p previews; cp work/sheet.jpg "previews/$POST_ID.jpg"; cp work/summary.json "previews/$POST_ID.json"
           git add "previews/$POST_ID.jpg" "previews/$POST_ID.json"
           git commit -qm "Preview for $POST_ID" && git push -q origin previews

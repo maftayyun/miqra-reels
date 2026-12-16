@@ -181,6 +181,8 @@ def captions(post, targets):
     for t in targets:
         if own.get(t):
             text, from_ = own[t], "own"
+        elif t in SHORT and len(retag(long_src, t)) <= LIMIT[t]:  # already short (TikTok-style)
+            text, from_ = retag(long_src, t), "long"
         elif t == "PINTEREST":  # the pin carries its own link, so no "link in profile" line
             paras = [x for x in long_src.split("\n\n") if x.strip()]
             text, from_ = "\n\n".join(paras[:2] + ["التفسير كاملًا في مِقْرأ.\n#مقرأ #الجامع_الوجيز"]), "short"

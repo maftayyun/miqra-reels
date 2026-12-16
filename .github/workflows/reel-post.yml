@@ -44,8 +44,7 @@ jobs:
           [ -f work/sheet.jpg ] || exit 0
           git config user.name "miqra-reels"; git config user.email "actions@users.noreply.github.com"
           git fetch origin previews || true
-          git checkout -B previews origin/previews 2>/dev/null || git checkout --orphan previews
-          git rm -rq --cached . 2>/dev/null || true
+          git checkout -B previews FETCH_HEAD 2>/dev/null || { git checkout --orphan previews; git rm -rq --cached . ; }
           mkdir -p "previews/$POST_ID"
           cp work/sheet.jpg work/summary.json "previews/$POST_ID/"
           cp "work/reel_$POST_ID.mp4" "previews/$POST_ID/reel.mp4"
