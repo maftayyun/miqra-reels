@@ -35,7 +35,8 @@ jobs:
           ADAPTLYPOST_API_KEY: ${{ secrets.ADAPTLYPOST_API_KEY }}
           POST_ID: ${{ steps.pick.outputs.post_id }}
           PLANNED: ${{ steps.pick.outputs.planned_at }}
-        run: python3 scripts/reel_post.py "$POST_ID" --platforms all --captions test --planned-at "$PLANNED" --draft true
+          BIRD: ${{ steps.pick.outputs.bird }}
+        run: python3 scripts/reel_post.py "$POST_ID" --platforms all --captions test --planned-at "$PLANNED" --bird "$BIRD" --draft true
       - name: Save preview
         if: always() && steps.pick.outputs.post_id
         env:
