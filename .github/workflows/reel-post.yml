@@ -1,0 +1,53 @@
+name: Make reel from a queued post
+on:
+  workflow_dispatch:
+    inputs:
+      post_id:
+        description: AdaptlyPost id of the queued image or carousel post
+        required: true
+      audio:
+        description: recitation (the post's own ayah, Mustafa Ismail) or birds
+        required: false
+        default: recitation
+      platforms:
+        description: Comma list of platforms for the draft, or all
+        required: false
+        default: all
+      draft:
+        description: Save the reel as an AdaptlyPost draft (false = render and preview only)
+        required: false
+        default: "false"
+permissions:
+  contents: write
+concurrency: reel
+jobs:
+  reel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Make reel
+        env:
+          ADAPTLYPOST_API_KEY: ${{ secrets.ADAPTLYPOST_API_KEY }}
+          POST_ID: ${{ inputs.post_id }}
+          AUDIO: ${{ inputs.audio }}
+          PLATFORMS: ${{ inputs.platforms }}
+          DRAFT: ${{ inputs.draft }}
+        run: python3 scripts/reel_post.py "$POST_ID" --audio "$AUDIO" --platforms "$PLATFORMS" --draft "$DRAFT"
+      - name: Save preview
+        if: always()
+        env:
+          POST_ID: ${{ inputs.post_id }}
+        run: |
+          [ -f work/sheet.jpg ] || exit 0
+          git config user.name "miqra-reels"; git config user.email "actions@users.noreply.github.com"
+          git fetch origin previews || true
+          git checkout -B previews origin/previews 2>/dev/null || git checkout --orphan previews
+          git rm -rq --cached . 2>/dev/null || true
+          mkdir -p "previews/$POST_ID"
+          cp work/sheet.jpg work/summary.json "previews/$POST_ID/"
+          cp "work/reel_$POST_ID.mp4" "previews/$POST_ID/reel.mp4"
+          git add "previews/$POST_ID"
+          git commit -qm "Preview for $POST_ID" && git push -q origin previews
