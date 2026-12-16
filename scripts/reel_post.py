@@ -193,6 +193,38 @@ def captions(post, targets):
         out[t] = {"text": fit(text, LIMIT[t]), "from": from_}
     return out
 
+AR = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
+NO_LINK = {"FACEBOOK", "INSTAGRAM", "THREADS", "TWITTER"}   # playbook: «الرابط في الحساب.»
+WITH_LINK = {"YOUTUBE", "LINKEDIN"}                        # playbook: link in the caption
+
+def test_captions(post, ref, targets):
+    """Video-test captions that follow the playbook: TikTok keeps its own caption;
+    every other platform gets the opening sentence in Arabic-Indic digits and at
+    most two hashtags. YouTube and LinkedIn carry the ?ref link; Facebook, Instagram,
+    Threads and X say the link is in the profile; Pinterest carries no link at all,
+    because Pinterest blocked the site link as possible spam on 16 Dec 2026."""
+    own = {p["platform"]: (p.get("tiktokCaption") or p.get("text") or "") for p in post.get("platforms", [])}
+    src = own.get("TIKTOK") or post["text"]
+    first = src.split("\n")[0]
+    sentence = re.split(r"\s*اقرأ", first)[0].strip().translate(AR)
+    if not sentence.endswith("."):
+        sentence += "."
+    tags = "#الجامع_الوجيز"
+    if ref:
+        tags = f"#سورة_{ref[3].replace(' ', '_')} " + tags
+    out = {}
+    for t in targets:
+        if t == "TIKTOK":
+            text, from_ = src, "own"
+        elif t in WITH_LINK:
+            text, from_ = f"{sentence}\nاقرأ التفسير كاملاً مجاناً: {SITE}?ref={t.lower()}\n{tags}", "test"
+        elif t in NO_LINK:
+            text, from_ = f"{sentence}\nالتفسير كاملاً في مِقْرأ. الرابط في الحساب.\n{tags}", "test"
+        else:  # PINTEREST
+            text, from_ = f"{sentence}\nالتفسير كاملاً في مِقْرأ.\n{tags}", "test"
+        out[t] = {"text": fit(text, LIMIT[t]), "from": from_}
+    return out
+
 # ---------- main ----------
 def main():
     ap = argparse.ArgumentParser()
@@ -201,6 +233,10 @@ def main():
     ap.add_argument("--audio", default="recitation", choices=["recitation", "birds"])
     ap.add_argument("--bird", default="")
     ap.add_argument("--draft", default="true")
+    ap.add_argument("--captions", default="source", choices=["source", "test"],
+                    help="test = video-test captions that follow the playbook")
+    ap.add_argument("--planned-at", default="",
+                    help="ISO time stored as the draft's planned date (nothing is scheduled)")
     a = ap.parse_args()
     WORK.mkdir(exist_ok=True)
 
@@ -237,14 +273,17 @@ def main():
     ff("-i", out, "-vf", "fps=1/3,scale=216:-1,tile=8x2", "-frames:v", "1", WORK / "sheet.jpg")
 
     targets = list(ACC) if a.platforms == "all" else [p.strip().upper() for p in a.platforms.split(",")]
-    caps = captions(post, targets)
+    caps = test_captions(post, ref, targets) if a.captions == "test" else captions(post, targets)
     title = (f"تفسير سورة {ref[3]} {ref[1]}" + (f"-{ref[2]}" if ref[2] != ref[1] else "")
              + " | الجامع الوجيز") if ref else post["text"].splitlines()[0]
+    if a.captions == "test":
+        title = title.translate(AR)
     summary = {"post": a.post_id, "type": post["contentType"], "slides": len(slides),
                "ayah": ref[:3] if ref else None, "audio": audio_kind, "repeats": reps,
                "length": round(duration(out), 1), "note": note, "title": title[:100],
                "captions": caps, "source_scheduledAt": post.get("scheduledAt"),
-               "source_platforms": [p["platform"] for p in post.get("platforms", [])]}
+               "source_platforms": [p["platform"] for p in post.get("platforms", [])],
+               "planned_at": a.planned_at or None}
     (WORK / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1))
     print(json.dumps({k: v for k, v in summary.items() if k != "captions"}, ensure_ascii=False))
 
@@ -264,6 +303,8 @@ def main():
             "text": caps.get("FACEBOOK", next(iter(caps.values())))["text"],
             "mediaUrls": [u["publicUrl"]], "platforms": targets, "thumbnailTimestampMs": 1000,
             "platformTexts": [{"platform": t, "text": c["text"]} for t, c in caps.items()]}
+    if a.planned_at:  # with saveAsDraft this is only the draft's planned date
+        body["scheduledAt"] = a.planned_at
     for t in targets:
         body[ids[t]] = [ACC[t]]
     if "TIKTOK" in targets:
@@ -279,8 +320,10 @@ def main():
         body["facebookConfigs"] = [{"pageId": ACC["FACEBOOK"], "postType": "REEL",
                                     "videoTitle": title[:255]}]
     if "PINTEREST" in targets:
-        body["pinterestConfigs"] = [{"connectionId": ACC["PINTEREST"], "boardId": PINTEREST_BOARD,
-            "title": title[:100], "link": SITE + "?ref=pinterest"}]
+        pin = {"connectionId": ACC["PINTEREST"], "boardId": PINTEREST_BOARD, "title": title[:100]}
+        if a.captions != "test":  # the video test sends no link to Pinterest (spam block, 16 Dec)
+            pin["link"] = SITE + "?ref=pinterest"
+        body["pinterestConfigs"] = [pin]
     draft = call("POST", "/social-posts", body)
     summary["draft"] = draft.get("postId") or draft.get("id")
     (WORK / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1))

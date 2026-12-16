@@ -1,0 +1,52 @@
+name: Video test reel (daily draft)
+# 18-31 Dec 2026: each morning, make tomorrow's reel from that day's TikTok tafsir
+# carousel and save it as an AdaptlyPost DRAFT for all 8 accounts. Never publishes.
+on:
+  schedule:
+    - cron: "17 4 * * *"   # 07:17 Amman
+  workflow_dispatch:
+    inputs:
+      date:
+        description: Test day to make (YYYY-MM-DD); empty = tomorrow
+        required: false
+        default: ""
+permissions:
+  contents: write
+concurrency: reel
+jobs:
+  reel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pick the day
+        id: pick
+        env:
+          DAY: ${{ inputs.date }}
+        run: |
+          git fetch -q origin previews || true
+          python3 scripts/video_test.py "$DAY" | tee -a "$GITHUB_OUTPUT"
+      - name: Install ffmpeg
+        if: steps.pick.outputs.post_id
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Make reel and save draft
+        if: steps.pick.outputs.post_id
+        env:
+          ADAPTLYPOST_API_KEY: ${{ secrets.ADAPTLYPOST_API_KEY }}
+          POST_ID: ${{ steps.pick.outputs.post_id }}
+          PLANNED: ${{ steps.pick.outputs.planned_at }}
+        run: python3 scripts/reel_post.py "$POST_ID" --platforms all --captions test --planned-at "$PLANNED" --draft true
+      - name: Save preview
+        if: always() && steps.pick.outputs.post_id
+        env:
+          POST_ID: ${{ steps.pick.outputs.post_id }}
+        run: |
+          [ -f work/sheet.jpg ] || exit 0
+          git config user.name "miqra-reels"; git config user.email "actions@users.noreply.github.com"
+          git fetch origin previews || true
+          git checkout -B previews FETCH_HEAD 2>/dev/null || { git checkout --orphan previews; git rm -rq --cached . ; }
+          mkdir -p "previews/$POST_ID"
+          cp work/sheet.jpg work/summary.json "previews/$POST_ID/"
+          cp "work/reel_$POST_ID.mp4" "previews/$POST_ID/reel.mp4"
+          git add "previews/$POST_ID"
+          git commit -qm "Video test preview for $POST_ID" && git push -q origin previews
