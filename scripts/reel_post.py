@@ -91,6 +91,7 @@ def ff(*args):
 
 # ---------- audio ----------
 GAP = 1.2  # silence between repeats of the recitation
+XF = 0.8   # cross-fade between slides
 
 def recitation(surah, a, b):
     """One block: ayahs a..b back to back, then GAP seconds of silence."""
@@ -108,19 +109,44 @@ def recitation(surah, a, b):
        "-map", "[o]", block)
     return block
 
-def plan(n_slides, block_len):
-    """Total length and how many times the recitation plays."""
-    want = max(10.0, n_slides * 4.0)          # enough time to see every slide
-    reps = 1 if block_len <= 0 else min(4, max(1, math.ceil(want / block_len)))
-    total = reps * block_len - GAP + 1.0 if block_len > 0 else min(want, 30.0)
-    return max(total, 8.0), reps
+HOLD = 9.0       # seconds each card stays fully on screen, enough to read it calmly
+HOLD_LAST = 6.0  # the closing card (logo and link line) needs less
+MAX_LEN = 90.0   # keep reels within 90 s (Facebook and Instagram reels)
 
-def build_audio(src, reps, total, bird):
+def holds_for(n_slides):
+    """How long each slide is shown, before the cross-fades are taken off."""
+    h = [HOLD + XF] * n_slides
+    if n_slides > 2:
+        h[-1] = HOLD_LAST + XF
+    total = sum(h) - XF * (n_slides - 1)
+    if total > MAX_LEN and n_slides > 1:  # shorten evenly, never below 7 s a card
+        cut = (total - MAX_LEN) / n_slides
+        h = [max(7.0 + XF, x - cut) for x in h]
+    return h
+
+def plan(n_slides, block_len):
+    """Total length, how many times the recitation plays, and each slide's time.
+    The length follows the cards (reading time), not the recitation."""
+    h = holds_for(n_slides)
+    total = sum(h) - XF * (n_slides - 1)
+    reps = 1 if block_len <= 0 else min(3, max(1, math.ceil(total / block_len)))
+    return total, reps, h
+
+def build_audio(src, reps, total, bird, bed=None):
+    """bird=True: the bird sound alone. Otherwise the recitation, played reps times,
+    over a quiet bird bed (bed) that runs the whole reel, so no part is silent."""
     out = WORK / "audio.wav"
     if bird:
         ff("-stream_loop", "-1", "-i", src, "-af",
            f"atrim=0:{total:.2f},volume=0.5,afade=t=in:d=1.5,afade=t=out:st={total-2:.2f}:d=2",
            "-ar", "48000", "-ac", "2", out)
+    elif bed:
+        ff("-stream_loop", str(reps - 1), "-i", src, "-stream_loop", "-1", "-i", bed, "-filter_complex",
+           f"[0:a]loudnorm=I=-14:TP=-1.5:LRA=11,apad,atrim=0:{total:.2f}[r];"
+           f"[1:a]atrim=0:{total:.2f},volume=0.12,aresample=48000,aformat=channel_layouts=stereo[b];"
+           f"[r][b]amix=inputs=2:duration=first:normalize=0,"
+           f"afade=t=in:d=0.15,afade=t=out:st={total-1.5:.2f}:d=1.5[o]",
+           "-map", "[o]", "-ar", "48000", "-ac", "2", out)
     else:
         ff("-stream_loop", str(reps - 1), "-i", src, "-af",
            f"loudnorm=I=-14:TP=-1.5:LRA=11,apad,atrim=0:{total:.2f},afade=t=in:d=0.15,afade=t=out:st={total-0.6:.2f}:d=0.6",
@@ -128,13 +154,12 @@ def build_audio(src, reps, total, bird):
     return out
 
 # ---------- video ----------
-XF = 0.8
 
-def render(out, audio, total, imgs):
+def render(out, audio, total, imgs, holds):
     n = len(imgs)
-    per = (total + XF * (n - 1)) / n
     ins, chains = [], []
     for k, im in enumerate(imgs):
+        per = holds[k]
         ins += ["-loop", "1", "-t", f"{per:.3f}", "-i", im]
         chains.append(
             f"[{k}:v]split[a{k}][b{k}];"
@@ -146,7 +171,7 @@ def render(out, audio, total, imgs):
             f":d={int(per * 30)}:s=1080x1920:fps=30,format=yuv420p,setsar=1[s{k}]")
     fc, last, off = ";".join(chains), "s0", 0.0
     for k in range(1, n):
-        off += per - XF
+        off += holds[k - 1] - XF
         fc += f";[{last}][s{k}]xfade=transition=fade:duration={XF}:offset={off:.2f}[x{k}]"
         last = f"x{k}"
     ff(*ins, "-i", audio, "-filter_complex", fc, "-map", f"[{last}]", "-map", f"{n}:a",
@@ -259,17 +284,20 @@ def main():
     elif a.audio == "recitation":
         note = "no ayah reference found in the caption"
     if audio_kind == "recitation":
-        total, reps = plan(len(slides), duration(block))
-        audio = build_audio(block, reps, total, bird=False)
+        total, reps, holds = plan(len(slides), duration(block))
+        birds = sorted((ROOT / "audio").glob("*.mp3"))
+        bed = next((b for b in birds if b.stem == a.bird), None) or \
+            birds[datetime.date.today().toordinal() % len(birds)]
+        audio = build_audio(block, reps, total, bird=False, bed=bed)
     else:
         birds = sorted((ROOT / "audio").glob("*.mp3"))
         bird = next((b for b in birds if b.stem == a.bird), None) or \
             birds[datetime.date.today().toordinal() % len(birds)]
-        total, reps = plan(len(slides), 0)
+        total, reps, holds = plan(len(slides), 0)
         audio = build_audio(bird, 1, total, bird=True); audio_kind = f"birds:{bird.stem}"
 
     out = WORK / f"reel_{a.post_id}.mp4"
-    render(out, audio, total, slides)
+    render(out, audio, total, slides, holds)
     ff("-i", out, "-vf", "fps=1/3,scale=216:-1,tile=8x2", "-frames:v", "1", WORK / "sheet.jpg")
 
     targets = list(ACC) if a.platforms == "all" else [p.strip().upper() for p in a.platforms.split(",")]

@@ -10,6 +10,10 @@ on:
         description: Test day to make (YYYY-MM-DD); empty = tomorrow
         required: false
         default: ""
+      force:
+        description: Make a new draft even if that day already has one (true/false)
+        required: false
+        default: "false"
 permissions:
   contents: write
 concurrency: reel
@@ -23,9 +27,10 @@ jobs:
         id: pick
         env:
           DAY: ${{ inputs.date }}
+          FORCE: ${{ inputs.force == 'true' && 'force' || '' }}
         run: |
           git fetch -q origin previews || true
-          python3 scripts/video_test.py "$DAY" | tee -a "$GITHUB_OUTPUT"
+          python3 scripts/video_test.py "$DAY" $FORCE | tee -a "$GITHUB_OUTPUT"
       - name: Install ffmpeg
         if: steps.pick.outputs.post_id
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg

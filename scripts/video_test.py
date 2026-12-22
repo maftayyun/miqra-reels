@@ -25,7 +25,8 @@ try:
         ["git", "show", f"FETCH_HEAD:previews/{post_id}/summary.json"], stderr=subprocess.DEVNULL))
 except Exception:
     done = {}
-if done.get("draft"):
+force = len(sys.argv) > 2 and sys.argv[2] == "force"
+if done.get("draft") and not force:
     print(f"note=draft {done['draft']} already made for {day}"); sys.exit(0)
 
 rnd = random.Random(day)
